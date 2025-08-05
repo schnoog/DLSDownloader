@@ -1,0 +1,229 @@
+#!/bin/bash
+############################################################################################
+# DLSDownloader
+# Download files from remote server using the php build in webserver to get
+# faster downloads than over scp / sftp
+#
+# This script is used to download files from a remote server more efficiently than SCP/SFTP by:
+#    Remotely starting a lightweight HTTP server (php -S) via SSH.
+#    Listing and filtering available files via remote find.
+#    Optionally displaying matching files, confirming with the user, and downloading them using wget over HTTP.
+# It supports options to:
+#    Download only specific files based on a search term.
+#    Recreate directory structures locally (-d).
+#    Bypass confirmations (-y).
+#    Specify an output directory (-o).
+#    Enable debug output (-v).
+#    Only list matching files, no download (-l).
+#
+# The configuration (remote host, user, directory, whether a random port should be used or a fix one) is read from a config.cfg file in the same directory or hardcoded fallback values are used.
+
+############################################################################################
+
+IFS=$'\n'
+
+
+CFN=$(dirname "${BASH_SOURCE}")"/config.cfg"
+
+if [ -f "$CFN" ]; then
+    source "$CFN"
+else
+    REMOTEIP='123.123.123.123'
+    REMOTE_SSH_USER='auserwith_authkey_ssh_access_and_rights_to_execute_php'
+	USERANDOMPORT=0
+	MINRANDOMPORT=40000
+	MAXRANDOMPORT=60000
+    REMOTE_HTTP_PORT=8765
+    DOWNLOADFILEDIR="/the/directory/with/the/files/to/download/" # with / at the end
+fi
+
+CREATEDIR=0
+OPD=""
+NOCONFIRM=0
+DEBUG=0
+LISTONLY=0
+
+# Check if REMOTEIP is IPv6 (contains ":")
+if [[ "$REMOTEIP" == *:* ]]; then
+    IS_IPV6=1
+    PHP_BIND="[::0]"
+    URL_HOST="[$REMOTEIP]"
+else
+    IS_IPV6=0
+    PHP_BIND="0.0.0.0"
+    URL_HOST="$REMOTEIP"
+fi
+
+
+
+# Only enable colors if output is a terminal
+if [ -t 1 ]; then
+    Color_Off='\033[0m'
+    Red='\033[0;31m'
+    Green='\033[0;32m'
+    Yellow='\033[0;33m'
+    Blue='\033[0;34m'
+    IGreen='\033[0;92m'
+    IYellow='\033[0;93m'
+    IBlue='\033[0;94m'
+else
+    Color_Off='' Red='' Green='' Yellow='' Blue='' IGreen='' IYellow='' IBlue=''
+fi
+
+function Debug {
+    if [ "$DEBUG" == "1" ]; then
+        echo -e "${Red}DEBUG:${Color_Off} $*" >> /dev/stderr
+    fi
+}
+
+
+
+function StartRemoteServer {
+	Debug "Opening Screen session and starting the php build in server"
+	Debug "screen -dmS remSrv ssh $REMOTE_SSH_USER@$REMOTEIP -t \"cd /download/ZumDownload/ && php -S $PHP_BIND:$REMOTE_HTTP_PORT" 
+    screen -dmS remSrv ssh $REMOTE_SSH_USER@$REMOTEIP -t "cd /download/ZumDownload/ && php -S $PHP_BIND:$REMOTE_HTTP_PORT"
+}
+
+function StopRemoteServer {
+    screen -S remSrv -X quit >/dev/null
+}
+
+function getFilteredFiles {
+	Debug "Getting remote file list"
+	Debug "ssh $REMOTE_SSH_USER@$REMOTEIP -t 'find '\"$DOWNLOADFILEDIR\"' -type f' 2>/dev/null | grep -v -E '\.sh|\.html' | sed 's,'\"$DOWNLOADFILEDIR\"',,' | grep -i \"$*"
+    ssh $REMOTE_SSH_USER@$REMOTEIP -t 'find '"$DOWNLOADFILEDIR"' -type f' 2>/dev/null | grep -v -E '\.sh|\.html' | sed 's,'"$DOWNLOADFILEDIR"',,' | grep -i "$*"
+}
+
+function showHelp {
+    printf "Usage: %s [-y] [-d] [-o outputdirectory] [-v] [-l] SearchTerm\n" "$0"
+    echo "Options:"
+    echo "-y  No confirmation, just download"
+    echo "-d  Create the directory structure the file is located in"
+    echo "-o  Start the download (and if -d is set also the directory creation) in this directory"
+    echo "-v  Enable debug output"
+    echo "-l  Only list files, no download"
+    echo "-h  Show this help message"
+}
+
+
+
+# Ensure cleanup on exit
+function cleanup {
+	screen -ls | grep 'remSrv' > /dev/null && Debug "Stopping remote server (cleanup)"
+    StopRemoteServer
+}
+trap cleanup EXIT
+
+while getopts "hlvydo:" flag; do
+    case ${flag} in
+        d) CREATEDIR=1 ;;
+        l) LISTONLY=1 ;;
+        o) OPD=$(eval echo "$OPTARG") ;;  # Expand ~ and variables
+        h) showHelp; exit 2 ;;
+        v) DEBUG=1 ;;
+        y) NOCONFIRM="1" ;;
+        ?) showHelp; exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+SEARCHTERM="$*"
+
+if [ "$USERANDOMPORT" == "1" ]
+then
+	REMOTE_HTTP_PORT=$(shuf -i ${MINRANDOMPORT}-${MAXRANDOMPORT} -n 1)
+	Debug "Using ramdom port: $REMOTE_HTTP_PORT"
+fi
+
+RFILES=$(getFilteredFiles "$SEARCHTERM")
+i=1
+
+if [ -z "$RFILES" ]; then
+    echo "No files found matching '$SEARCHTERM'"
+    exit 1
+fi
+
+if [ "$LISTONLY" == "1" ]; then
+    echo -e "${IGreen}The following files were found${Color_Off}"
+    for RFILE in $RFILES; do
+        echo -e "${IBlue}${RFILE}${Color_Off}"
+    done
+    exit 0
+fi
+
+if [ "$NOCONFIRM" == "1" ]; then
+    ANSW="y"
+else
+    echo -e "${Green}The following files were found${Color_Off}"
+    for RFILE in $RFILES; do
+        echo -e "${IYellow}Found $i:${IBlue} $RFILE${Color_Off}"
+        ((i++))
+    done
+    echo "Is this correct? Start download? (y/n)"
+    read -r ANSW
+fi
+
+if [ "$ANSW" == "y" ]; then
+    BASEDIR="$(pwd)"
+
+    if [ -n "$OPD" ]; then
+        Debug "Basedir saved: $BASEDIR"
+        RP=$(realpath "$OPD" 2>/dev/null)
+        if [ ! -d "$RP" ]; then
+            echo "Output directory $OPD not found"
+            exit 2
+        fi
+        BASEDIR="$RP"
+        cd "$RP" || exit 2
+        Debug "Change dir: $BASEDIR"
+    fi
+
+    StartRemoteServer
+    sleep 1
+
+	Debug "Terminal width: $COLUMNS"
+    for RFILE in $RFILES; do
+        cd "$BASEDIR" || exit 2
+        RFILEX="${RFILE//$'\r'/}"
+        DLT="http://$URL_HOST:$REMOTE_HTTP_PORT/$RFILEX"
+
+        if [ "$CREATEDIR" == "1" ]; then
+            svn=$(echo "$DLT" | cut -d "/" -f 4-)
+            fbn=$(basename "$svn")
+            dpath=$(echo "$svn" | sed 's,'"$fbn"',,')
+            dpath="$BASEDIR/$dpath"
+            Debug "Build path: $dpath"
+            mkdir -p "$dpath" || { echo "Failed to create $dpath"; exit 2; }
+            cd "$dpath" || { echo "Failed to enter $dpath"; exit 2; }
+        fi
+		
+		LL=${#RFILEX}
+		let STOFF=$COLUMNS-$LL-90
+		Debug "Filelenght: $LL"
+		Debug "Filling: $STOFF"
+
+        echo -n "Downloading: $RFILEX "
+		scnt=0
+		while [ $scnt -lt $STOFF ]
+		do
+			let scnt=$scnt+1
+			echo -n "."
+		done
+
+
+
+
+
+#        if wget "$DLT" 2>&1 | grep '100%' | awk '{print $NF}'; then
+        if wget --progress=dot "$DLT" 2>&1 | tail -n 2 | head -n 1 | cut -d " " -f 3-; then
+
+
+
+            Debug "Download successful: $RFILEX"
+        else
+            echo "Failed to download: $RFILEX"
+        fi
+    done
+else
+    echo "Aborted"
+fi
