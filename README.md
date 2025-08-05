@@ -48,24 +48,26 @@ The script uses a `config.cfg` file located in the same directory. If not found,
 ### Example `config.cfg`:
 
 ```bash
-REMOTEIP='192.168.1.100' # OR REMOTEIP='2a00:1450:4001:829::2003'
+REMOTEIP='192.168.1.100' #  OR REMOTEIP='2a00:1450:4001:829::2003'
 REMOTE_SSH_USER='user_with_ssh_key'
 USERANDOMPORT=1
 MINRANDOMPORT=40000
 MAXRANDOMPORT=60000
 REMOTE_HTTP_PORT=8765
 DOWNLOADFILEDIR="/path/to/remote/files/"
-REMOTEIP: IP address of the remote server (IPv4 or IPv6).
-REMOTE_SSH_USER: SSH user with access rights and permissions to run PHP.
-USERANDOMPORT: Use a random port (1) or a fixed one (0).
-MINRANDOMPORT/MAXRANDOMPORT: Port range for random port selection.
-REMOTE_HTTP_PORT: Fixed port (used only if USERANDOMPORT=0).
-DOWNLOADFILEDIR: Remote directory where files to download are located (must end with a /).
 ```
+
+REMOTEIP: IP address of the remote server (IPv4 or IPv6).  
+REMOTE_SSH_USER: SSH user with access rights and permissions to run PHP.  
+USERANDOMPORT: Use a random port (1) or a fixed one (0).  
+MINRANDOMPORT/MAXRANDOMPORT: Port range for random port selection.  
+REMOTE_HTTP_PORT: Fixed port (used only if USERANDOMPORT=0).  
+DOWNLOADFILEDIR: Remote directory where files to download are located (must end with a /).  
+
 ### 🧪 Usage
 
 ```bash
-./DLSDownloader.sh [options] SearchTerm
+DLSDownloader [options] SearchTerm
 ```
 
 **Options**
@@ -93,15 +95,17 @@ DLSDownloader -v -l .txt
 ```
 
 ### 🔒 Requirements
-
-- bash
-- ssh access with key-based authentication
-- Remote server:
-  - Must support PHP CLI (php -S)
-  - Must allow executing find, screen, and php
-- Local machine:
+- **Local machine:**
+  - bash
+  - ssh access with key-based authentication
   - wget
   - screen (used to manage the remote server session)
+
+- **Remote server:**
+  - Must support PHP CLI (php -S)
+  - Must allow executing find and php (php-cli is enough)
+
+
 
 ### 📜 License
 
